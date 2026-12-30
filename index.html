@@ -6,21 +6,23 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   body{background:#0d0d12;color:#e9e9f2;font-family:system-ui,Segoe UI,Arial;margin:0;padding:20px}
-  .card{max-width:1200px;margin:0 auto;background:#16161f;border:1px solid #2a2a3a;border-radius:16px;padding:20px}
+  .card{max-width:1250px;margin:0 auto;background:#16161f;border:1px solid #2a2a3a;border-radius:16px;padding:20px}
   h1{font-size:22px;margin:0 0 16px}
   input,select,button{font-size:15px;padding:10px 12px;border-radius:10px;border:1px solid #33334a;background:#1e1e2b;color:#fff}
   button{background:#6c4bff;border:none;cursor:pointer}
   button:hover{background:#8266ff}
   button:disabled{background:#2a2a3a;color:#777;cursor:not-allowed}
   .row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
-  textarea{width:100%;height:80px;background:#0f0f17;color:#bfe;border:1px solid #2a2a3a;border-radius:10px;padding:12px;font-family:monospace}
+  textarea{width:100%;height:70px;background:#0f0f17;color:#bfe;border:1px solid #2a2a3a;border-radius:10px;padding:12px;font-family:monospace}
   table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}
-  th,td{border-bottom:1px solid #26263a;padding:8px;text-align:left}
+  th,td{border-bottom:1px solid #26263a;padding:8px;text-align:left;vertical-align:middle}
   th{color:#9b9bb5}
   .tag{padding:2px 8px;border-radius:999px;font-size:11px;background:#2b2b40}
   .ok{background:#1f5130}.bad{background:#5a1f2a}.paused{background:#5a4b1f}.pending{background:#2b2b40}
   .err{color:#ff8080;margin-top:8px}
   .btn-sm{font-size:12px;padding:6px 10px;margin-right:4px;border-radius:8px}
+  .btn-danger{font-size:12px;padding:6px 10px;border-radius:8px;background:#8a2533;border:none;color:#fff;cursor:pointer}
+  .btn-danger:hover{background:#b52d3d}
   .sec{background:#111119;border:1px solid #26263a;border-radius:12px;padding:14px;margin-top:18px}
   .sec h2{font-size:16px;margin:0 0 10px;color:#cbbfff}
   .copy-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;margin-right:8px;border-radius:6px;background:#1e1e2b;border:1px solid #2f2f42;cursor:pointer;vertical-align:middle}
@@ -28,6 +30,11 @@
   .copy-btn svg{width:12px;height:12px;stroke:#c8c8d6;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
   .copy-btn.done{background:#1f5130;border-color:#3d8f5a}
   .copy-btn.done svg{stroke:#b8ffd0}
+  .result-card{background:#111119;border:1px solid #2a2a3a;border-radius:12px;padding:14px;margin-top:12px}
+  .result-row{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+  .result-item{font-size:13px;color:#c9c9dd}
+  .result-item b{color:#fff}
+  .discord{color:#8bb4ff;font-family:monospace}
 </style>
 </head>
 <body>
@@ -48,16 +55,29 @@
       <option value="lifetime">Lifetime</option>
     </select>
     <input id="cnt" type="number" value="1" min="1" max="500" style="width:90px">
-    <input id="note" placeholder="note (optional)" style="flex:1;min-width:160px">
+    <input id="discord" placeholder="Discord ID (owner)" style="flex:1;min-width:200px">
   </div>
   <textarea id="out" readonly placeholder="Generated keys will appear here..."></textarea>
   <div id="err" class="err"></div>
+
   <table id="tbl">
     <thead>
-      <tr><th>Key</th><th>Plan</th><th>Expires / Remaining</th><th>HWID</th><th>Status</th><th>Actions</th></tr>
+      <tr><th>Key</th><th>Plan</th><th>Discord</th><th>Expires / Remaining</th><th>HWID</th><th>Status</th><th>Actions</th></tr>
     </thead>
     <tbody></tbody>
   </table>
+
+  <!-- ARAMA -->
+  <div class="sec">
+    <h2>Find & Revoke (Key or Discord ID)</h2>
+    <div class="row">
+      <input id="find" placeholder="Key or Discord ID..." style="flex:1;min-width:280px">
+      <button onclick="doFind()">Search</button>
+      <button class="btn-danger" onclick="revokeFound()">Revoke Found</button>
+    </div>
+    <div id="findResult"></div>
+  </div>
+
   <div class="sec">
     <h2>Add Time to Key (any days)</h2>
     <div class="row">
@@ -102,7 +122,7 @@ async function create(){
     err('');
     const plan = $('plan').value;
     const count = Math.max(1, Math.min(500, parseInt($('cnt').value)||1));
-    const note = $('note').value;
+    const discord = $('discord').value.trim();
     const dur = PLANS[plan];
     const now = Date.now();
     const rows = [];
@@ -113,7 +133,7 @@ async function create(){
       rows.push({
         key, plan, duration_ms: dur, created_at: now,
         expires_at: null, hwid: null, activated_at: null,
-        redeemed: 0, note, paused: 0, paused_at: 0, remaining_ms: dur
+        redeemed: 0, note: discord, paused: 0, paused_at: 0, remaining_ms: dur
       });
     }
     await sb('POST', 'licenses', rows);
@@ -144,6 +164,8 @@ async function load(){
       const paused = !!row.paused;
       const revoked = (row.expires_at === 1);
       const canPause = !!row.activated_at && row.expires_at !== 0 && !revoked;
+      const discordText = row.note ? `<span class="discord">${row.note}</span>` : '—';
+
       const tr = document.createElement('tr');
       tr.innerHTML = `
         <td>
@@ -153,6 +175,7 @@ async function load(){
           <code>${row.key}</code>
         </td>
         <td>${row.plan}</td>
+        <td>${discordText}</td>
         <td>${expText}</td>
         <td>${hwidText}</td>
         <td><span class="tag ${statusCls}">${statusText}</span></td>
@@ -198,6 +221,52 @@ async function act(type, key){
     }
     await load();
   } catch(e){ err(type + ' hata: ' + e.message); }
+}
+
+// ---------- ARAMA ----------
+let g_foundRows = [];
+async function doFind(){
+  try {
+    $('findResult').innerHTML = '';
+    const q = $('find').value.trim();
+    if(!q) return;
+    let rows = await sb('GET', `licenses?or=(key.eq.${encodeURIComponent(q.toUpperCase())},note.eq.${encodeURIComponent(q)})&select=*`);
+    if(!rows || rows.length === 0) rows = [];
+    g_foundRows = rows;
+    if(rows.length === 0){
+      $('findResult').innerHTML = '<div class="result-card">No results.</div>';
+      return;
+    }
+    const now = Date.now();
+    const html = rows.map(row => {
+      const expText = row.expires_at === 1 ? 'Revoked'
+        : !row.activated_at ? '—'
+        : row.expires_at === 0 ? 'Lifetime'
+        : row.paused ? 'Paused · '+fmtRemain(row.remaining_ms||0)
+        : new Date(row.expires_at).toLocaleString();
+      return `<div class="result-card"><div class="result-row">
+        <div class="result-item">Key: <b><code>${row.key}</code></b></div>
+        <div class="result-item">Plan: <b>${row.plan}</b></div>
+        <div class="result-item">Discord: <b class="discord">${row.note||'—'}</b></div>
+        <div class="result-item">Expires: <b>${expText}</b></div>
+        <div class="result-item">HWID: <b>${row.hwid?row.hwid.slice(0,10)+'…':'—'}</b></div>
+        <div class="result-item">Status: <b>${row.expires_at===1?'revoked':(row.paused?'paused':'active')}</b></div>
+      </div></div>`;
+    }).join('');
+    $('findResult').innerHTML = html;
+  } catch(e){ $('findResult').innerHTML = '<div class="result-card">Error: '+e.message+'</div>'; }
+}
+async function revokeFound(){
+  try {
+    if(g_foundRows.length === 0){ alert('Run a search first.'); return; }
+    for(const row of g_foundRows){
+      if(row.expires_at !== 1){
+        await sb('PATCH', `licenses?key=eq.${encodeURIComponent(row.key)}`, { expires_at: 1, paused: 0, paused_at: 0 });
+      }
+    }
+    await doFind();
+    await load();
+  } catch(e){ err('Revoke hata: ' + e.message); }
 }
 
 async function addTime(){
